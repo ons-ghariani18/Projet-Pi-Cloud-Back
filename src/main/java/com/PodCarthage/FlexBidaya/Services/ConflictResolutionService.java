@@ -4,12 +4,14 @@ import com.PodCarthage.FlexBidaya.DTO.BlocConflict;
 import com.PodCarthage.FlexBidaya.Entity.Branch;
 import com.PodCarthage.FlexBidaya.Entity.Commit;
 import com.PodCarthage.FlexBidaya.Entity.MergeSession;
+import com.PodCarthage.FlexBidaya.Entity.VersionEntry;
 import com.PodCarthage.FlexBidaya.Repository.BranchRepository;
 import com.PodCarthage.FlexBidaya.Repository.MergeSessionRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.util.*;
 
 @Service
@@ -19,7 +21,7 @@ public class ConflictResolutionService {
 
     private final MergeService           mergeService;
     private final MergeSessionRepository mergeSessionRepository;
-    private final BranchRepository       branchRepository; // ✅ injection directe
+    private final BranchRepository       branchRepository;
 
     // ─────────────────────────────────────────────
     // CRÉER SESSION
@@ -93,7 +95,6 @@ public class ConflictResolutionService {
 
         log.info("[RESOLVE] bloc='{}' choice={} resolved={}", blocName, choice, resolved);
 
-        // Retourner un aperçu (preview) — pas le vrai target
         Branch target = mergeService.getBranch(session.getTargetBranchId());
         Branch preview = new Branch();
         preview.setId(target.getId());
@@ -119,27 +120,37 @@ public class ConflictResolutionService {
                             + session.getPendingConflicts().keySet());
         }
 
-        // ✅ Log pour vérifier que resolvedBlocs est bien rempli
         log.info("[FINALIZE] sessionId={}", sessionId);
         log.info("[FINALIZE] resolvedBlocs keys  : {}", session.getResolvedBlocs().keySet());
         log.info("[FINALIZE] resolvedBlocs values: {}", session.getResolvedBlocs());
 
-        // ✅ Charger l'objet JPA complet depuis la DB
         Branch target = mergeService.getBranch(session.getTargetBranchId());
-
-        // ✅ Créer le commit snapshot
         Commit commit = mergeService.createCommit(session.getResolvedBlocs());
 
-        // ✅ Modifier l'objet existant — NE PAS recréer via builder
         target.setBmcSnapshot(mergeService.cloneSnapshot(session.getResolvedBlocs()));
         target.setParentCommitId(commit.getId());
 
-        // ✅ Sauvegarder DIRECTEMENT via branchRepository
-        //    sans passer par mergeService.saveBranch()
-        //    qui appelle cloneBranch() → builder → perd des champs → bmc_snapshot = NULL
+        // ✅ Sauvegarder la version dans main après chaque merge
+        if ("main".equals(target.getNom())) {
+            Branch source   = mergeService.getBranch(session.getSourceBranchId());
+            int    nextNum  = target.getVersionHistory().size() + 1;
+
+            target.addVersion(VersionEntry.builder()
+                    .versionNumber(nextNum)
+                    .mergedFromBranch(source.getNom())
+                    .owner(source.getMembreId() != null ? source.getMembreId() : "—")
+                    .commitId(commit.getId())
+                    .mergedAt(LocalDateTime.now())
+                    .build());
+
+            log.info("[VERSION] v{} ajoutée à main ← branche='{}'",
+                    nextNum, source.getNom());
+        }
+
         branchRepository.save(target);
 
-        log.info("[FINALIZE] ✅ target='{}' mis à jour, commit={}", target.getNom(), commit.getId());
+        log.info("[FINALIZE] ✅ target='{}' mis à jour, commit={}",
+                target.getNom(), commit.getId());
 
         session.setFinalized(true);
         mergeSessionRepository.save(session);

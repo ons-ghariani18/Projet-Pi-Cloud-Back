@@ -4,6 +4,7 @@ import com.PodCarthage.FlexBidaya.DTO.MergeConflictResolveRequest;
 import com.PodCarthage.FlexBidaya.Entity.Branch;
 import com.PodCarthage.FlexBidaya.Entity.Commit;
 import com.PodCarthage.FlexBidaya.Entity.MergeSession;
+import com.PodCarthage.FlexBidaya.Entity.VersionEntry;
 import com.PodCarthage.FlexBidaya.Repository.BranchRepository;
 import com.PodCarthage.FlexBidaya.Services.ConflictResolutionService;
 import com.PodCarthage.FlexBidaya.Services.MergeService;
@@ -12,10 +13,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
+import java.time.LocalDateTime;
+import java.util.*;
 
 @RestController
 @RequestMapping("/api")
@@ -26,7 +25,7 @@ public class MergeController {
 
     private final MergeService              mergeService;
     private final ConflictResolutionService conflictResolutionService;
-    private final BranchRepository          branchRepository; // ✅ save direct
+    private final BranchRepository          branchRepository;
 
     @PostMapping("/branches/{sourceId}/merge-into/{targetId}")
     public ResponseEntity<?> mergeInto(
@@ -39,7 +38,6 @@ public class MergeController {
         Branch origin;
 
         if (source.getParentCommitId() != null) {
-            // ✅ Cas normal : parentCommitId existe → ancêtre réel
             Commit originCommit = mergeService
                     .findCommit(source.getParentCommitId())
                     .orElse(null);
@@ -49,7 +47,6 @@ public class MergeController {
                     sourceId, targetId, source.getParentCommitId());
 
         } else {
-            // ✅ Mode legacy : parentCommitId null → construire origin par intersection
             log.warn("[MERGE] MODE LEGACY parentCommitId null pour source={}", sourceId);
 
             Map<String, List<String>> originSnapshot = new LinkedHashMap<>();
@@ -63,21 +60,14 @@ public class MergeController {
                         targetSnap.getOrDefault(bloc, List.of()));
 
                 if (s.equals(t)) {
-                    // Identiques → état commun au fork
                     originSnapshot.put(bloc, new ArrayList<>(s));
                 } else if (s.isEmpty()) {
-                    // Source vide → target a ajouté → forcer conflit
                     originSnapshot.put(bloc, new ArrayList<>(t));
                 } else if (t.isEmpty()) {
-                    // Target vide → source a ajouté → forcer conflit
                     originSnapshot.put(bloc, new ArrayList<>(s));
                 } else {
-                    // Les deux non-vides et différents → forcer conflit
                     originSnapshot.put(bloc, List.of());
                 }
-
-                log.debug("[LEGACY] bloc='{}' s={} t={} origin={}",
-                        bloc, s, t, originSnapshot.get(bloc));
             }
 
             origin = Branch.builder()
@@ -95,14 +85,27 @@ public class MergeController {
                 result.getConflicts().keySet());
 
         if (!result.isHasConflicts()) {
-            // ✅ Auto-merge : pas de conflits
             Commit newCommit = mergeService.createCommit(result.getAutoMergedBlocs());
             target.setBmcSnapshot(mergeService.cloneSnapshot(result.getAutoMergedBlocs()));
             target.setParentCommitId(newCommit.getId());
 
-            // ✅ FIX : save direct → pas de perte de champs via cloneBranch()
-            branchRepository.save(target);
+            // ✅ Sauvegarder la version dans main après auto-merge
+            if ("main".equals(target.getNom())) {
+                int nextNum = target.getVersionHistory().size() + 1;
 
+                target.addVersion(VersionEntry.builder()
+                        .versionNumber(nextNum)
+                        .mergedFromBranch(source.getNom())
+                        .owner(source.getMembreId() != null ? source.getMembreId() : "—")
+                        .commitId(newCommit.getId())
+                        .mergedAt(LocalDateTime.now())
+                        .build());
+
+                log.info("[VERSION] v{} ajoutée à main ← branche='{}' (auto-merge)",
+                        nextNum, source.getNom());
+            }
+
+            branchRepository.save(target);
             log.info("[MERGE] ✅ Auto-merge réussi commit={}", newCommit.getId());
 
             MergeSession session = conflictResolutionService.createSession(
@@ -113,7 +116,6 @@ public class MergeController {
             );
             conflictResolutionService.markFinalized(session.getId());
 
-            // ✅ LinkedHashMap — supporte tous types de valeurs
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("sessionId",         session.getId());
             response.put("hasConflicts",      false);
@@ -122,7 +124,6 @@ public class MergeController {
             return ResponseEntity.ok(response);
         }
 
-        // ✅ Conflits détectés → session en attente
         log.info("[MERGE] ⚡ {} conflit(s) détecté(s) : {}",
                 result.getConflicts().size(), result.getConflicts().keySet());
 
@@ -133,14 +134,11 @@ public class MergeController {
                 result.getConflicts()
         );
 
-        // ✅ LinkedHashMap — Map.of() ne sérialise pas bien Map<String, BlocConflict>
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("sessionId",         session.getId());
         response.put("hasConflicts",      true);
         response.put("autoResolvedBlocs", result.getAutoResolvedBlocNames());
-        response.put("conflicts",         result.getConflicts()); // Map<String, BlocConflict>
-
-        log.info("[MERGE] Réponse conflicts={}", result.getConflicts());
+        response.put("conflicts",         result.getConflicts());
 
         return ResponseEntity.ok(response);
     }
@@ -163,9 +161,7 @@ public class MergeController {
     }
 
     @PostMapping("/merge/{sessionId}/finalize")
-    public ResponseEntity<Branch> finalizeMerge(
-            @PathVariable String sessionId) {
-
+    public ResponseEntity<Branch> finalizeMerge(@PathVariable String sessionId) {
         log.info("[FINALIZE] sessionId={}", sessionId);
         Branch updated = conflictResolutionService.finalizeMerge(sessionId);
         return ResponseEntity.ok(updated);

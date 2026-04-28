@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.Optional;
 
 public interface StartupRepository extends JpaRepository<Startup, Integer> {
+
+    // Déjà existants
     @Query("SELECT DISTINCT s FROM Startup s " +
             "LEFT JOIN FETCH s.membres " +
             "LEFT JOIN FETCH s.credits " +
@@ -27,4 +29,14 @@ public interface StartupRepository extends JpaRepository<Startup, Integer> {
             "LEFT JOIN FETCH s.credits " +
             "WHERE s.entrepreneur.id = :entrepreneurId")
     List<Startup> findAllWithDetailsByEntrepreneurId(@Param("entrepreneurId") Long entrepreneurId);
+
+    // Ajouté pour SimulationFinanciereService
+    @Query("""
+        SELECT s FROM Startup s
+        WHERE s.statut = 'Active'
+          AND s.mrr IS NOT NULL
+          AND s.mrr > 0
+          AND s.entrepreneur.id = :entrepreneurId
+    """)
+    List<Startup> findActivesAvecMrrByEntrepreneur(@Param("entrepreneurId") Long entrepreneurId);
 }

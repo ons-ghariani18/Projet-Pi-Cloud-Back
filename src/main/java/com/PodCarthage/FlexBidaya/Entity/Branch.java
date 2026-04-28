@@ -6,8 +6,9 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-import java.util.List;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 @Entity
@@ -17,6 +18,7 @@ import java.util.Map;
 @AllArgsConstructor
 @Builder
 public class Branch {
+
     @Id
     private String id;
 
@@ -30,14 +32,23 @@ public class Branch {
     @Column(name = "bmc_snapshot", columnDefinition = "LONGTEXT")
     private String bmcSnapshotJson;
 
+    @Lob
+    @Column(name = "version_history", columnDefinition = "LONGTEXT")
+    private String versionHistoryJson;
+
     @Column(name = "startup_id")
-    private Long startupId;      // ✅ String → Long
+    private Long startupId;
 
     @Column(name = "membre_id")
     private String membreId;
 
     @Transient
     private Map<String, List<String>> bmcSnapshot;
+
+    @Transient
+    private List<VersionEntry> versionHistory;
+
+    // ── BMC Snapshot ──────────────────────────────────────────────────────────
 
     public Map<String, List<String>> getBmcSnapshot() {
         if (bmcSnapshot != null) return bmcSnapshot;
@@ -46,7 +57,7 @@ public class Branch {
     }
 
     public void setBmcSnapshot(Map<String, List<String>> bmcSnapshot) {
-        this.bmcSnapshot = bmcSnapshot == null ? new LinkedHashMap<>() : bmcSnapshot;
+        this.bmcSnapshot     = bmcSnapshot == null ? new LinkedHashMap<>() : bmcSnapshot;
         this.bmcSnapshotJson = SnapshotJsonMapper.toJson(this.bmcSnapshot);
     }
 
@@ -54,5 +65,21 @@ public class Branch {
         Map<String, List<String>> snapshot = getBmcSnapshot();
         if (snapshot == null || !snapshot.containsKey(blocName)) return List.of();
         return snapshot.get(blocName);
+    }
+
+    // ── Version history ───────────────────────────────────────────────────────
+
+    public List<VersionEntry> getVersionHistory() {
+        if (versionHistory != null) return versionHistory;
+        versionHistory = SnapshotJsonMapper.toVersionList(versionHistoryJson);
+        return versionHistory;
+    }
+
+    public void addVersion(VersionEntry entry) {
+        List<VersionEntry> history = getVersionHistory();
+        if (history == null) history = new ArrayList<>();
+        history.add(entry);
+        this.versionHistory     = history;
+        this.versionHistoryJson = SnapshotJsonMapper.toVersionListJson(history);
     }
 }

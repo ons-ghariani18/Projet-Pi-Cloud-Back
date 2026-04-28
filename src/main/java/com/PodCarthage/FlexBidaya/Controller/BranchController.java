@@ -1,6 +1,7 @@
 package com.PodCarthage.FlexBidaya.Controller;
 
 import com.PodCarthage.FlexBidaya.Entity.Branch;
+import com.PodCarthage.FlexBidaya.Entity.VersionEntry;
 import com.PodCarthage.FlexBidaya.Repository.BranchRepository;
 import com.PodCarthage.FlexBidaya.Services.BranchService;
 import com.PodCarthage.FlexBidaya.Services.MergeService;
@@ -22,7 +23,7 @@ public class BranchController {
 
     private final BranchService    branchService;
     private final BranchRepository branchRepository;
-    private final MergeService     mergeService; // ✅ ajout
+    private final MergeService     mergeService;
 
     // ── Créer une nouvelle branche ────────────────────────────────────────────
     @PostMapping
@@ -55,6 +56,23 @@ public class BranchController {
         return ResponseEntity.ok(branchService.getBranch(id));
     }
 
+    // ── Historique des versions de main (par startupId) ───────────────────────
+    @GetMapping("/startup/{startupId}/versions")
+    public ResponseEntity<List<VersionEntry>> getVersionHistory(
+            @PathVariable Long startupId) {
+
+        Branch main = branchRepository
+                .findByStartupIdAndNom(startupId, "main")
+                .orElseThrow(() -> new RuntimeException(
+                        "Branche main introuvable pour startupId=" + startupId));
+
+        List<VersionEntry> history = main.getVersionHistory();
+        // retourner du plus récent au plus ancien
+        List<VersionEntry> reversed = new java.util.ArrayList<>(history);
+        java.util.Collections.reverse(reversed);
+        return ResponseEntity.ok(reversed);
+    }
+
     // ── Modifier un bloc dans une branche ─────────────────────────────────────
     @PutMapping("/{id}/blocs/{blocName}")
     public ResponseEntity<Branch> updateBloc(
@@ -73,22 +91,18 @@ public class BranchController {
 
         Branch branch = branchService.getBranch(id);
 
-        // ✅ FIX : ne jamais écraser avec un snapshot vide
         boolean allEmpty = snapshot == null ||
                 snapshot.values().stream().allMatch(List::isEmpty);
 
         if (allEmpty) {
             log.warn("[SNAPSHOT] Snapshot vide reçu pour branche='{}' → ignoré",
                     branch.getNom());
-            return ResponseEntity.ok(branch); // ← retourner la branche telle quelle
+            return ResponseEntity.ok(branch);
         }
 
-        // ✅ Appliquer le snapshot proprement via cloneSnapshot (déduplique)
-        Map<String, List<String>> cleanSnapshot =
-                mergeService.cloneSnapshot(snapshot);
+        Map<String, List<String>> cleanSnapshot = mergeService.cloneSnapshot(snapshot);
         branch.setBmcSnapshot(cleanSnapshot);
 
-        // ✅ Si c'est main → créer un commit pour que le three-way merge fonctionne
         if ("main".equals(branch.getNom()) && branch.getStartupId() != null) {
             Commit commit = mergeService.createCommit(cleanSnapshot);
             branch.setParentCommitId(commit.getId());

@@ -88,6 +88,9 @@ public class WebSecurityConfig {
                                 "/api/branches",
                                 "/api/branches/**",
                                 "/api/merge/**",
+
+                                "/api/simulation/**",
+
                                 "/error"
                         ).permitAll()
 
