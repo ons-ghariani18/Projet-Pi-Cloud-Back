@@ -6,7 +6,7 @@ public enum StatutMembre {
     @JsonAlias({"Temps plein", "Tempsplein", "TEMPSPLEIN"})
     Tempsplein,
 
-    @JsonAlias({"Part-time", "part-time", "Tempspartiel"})
+    @JsonAlias({"Part-time", "part-time", "Tempspartiel", "Full-time", "full-time"})
     Tempspartiel,
 
     @JsonAlias({"Freelance", "freelance"})

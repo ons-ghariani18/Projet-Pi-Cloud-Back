@@ -90,6 +90,9 @@ public class WebSecurityConfig {
                                 "/api/merge/**",
 
                                 "/api/simulation/**",
+                                "/api/swot/**",
+                                "/api/exchange-rate/**",
+
 
                                 "/error"
                         ).permitAll()

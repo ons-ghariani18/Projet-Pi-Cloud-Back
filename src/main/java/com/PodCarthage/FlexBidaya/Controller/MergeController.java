@@ -38,6 +38,7 @@ public class MergeController {
         Branch origin;
 
         if (source.getParentCommitId() != null) {
+            // ✅ MODE NORMAL : on a un ancêtre commun fiable
             Commit originCommit = mergeService
                     .findCommit(source.getParentCommitId())
                     .orElse(null);
@@ -47,34 +48,27 @@ public class MergeController {
                     sourceId, targetId, source.getParentCommitId());
 
         } else {
-            log.warn("[MERGE] MODE LEGACY parentCommitId null pour source={}", sourceId);
-
-            Map<String, List<String>> originSnapshot = new LinkedHashMap<>();
-            Map<String, List<String>> sourceSnap     = source.getBmcSnapshot();
-            Map<String, List<String>> targetSnap     = target.getBmcSnapshot();
-
-            for (String bloc : MergeService.FIXED_BLOCS) {
-                List<String> s = mergeService.deduplicate(
-                        sourceSnap.getOrDefault(bloc, List.of()));
-                List<String> t = mergeService.deduplicate(
-                        targetSnap.getOrDefault(bloc, List.of()));
-
-                if (s.equals(t)) {
-                    originSnapshot.put(bloc, new ArrayList<>(s));
-                } else if (s.isEmpty()) {
-                    originSnapshot.put(bloc, new ArrayList<>(t));
-                } else if (t.isEmpty()) {
-                    originSnapshot.put(bloc, new ArrayList<>(s));
-                } else {
-                    originSnapshot.put(bloc, List.of());
-                }
-            }
+            // ✅ MODE LEGACY FIX : parentCommitId null (anciennes branches)
+            //    Stratégie : utiliser le snapshot de SOURCE comme origin
+            //    Logique : on suppose que source a été créée depuis main à un moment,
+            //    donc tout ce que source a = ce que main avait au fork.
+            //    Résultat : seuls les ajouts de main APRÈS le fork sont détectés
+            //    comme "mainChanged", et source n'a rien changé → auto-résolu avec main.
+            log.warn("[MERGE] MODE LEGACY parentCommitId null pour source={} → origin=source", sourceId);
 
             origin = Branch.builder()
                     .id("origin-legacy")
                     .nom("origin")
                     .build();
-            origin.setBmcSnapshot(originSnapshot);
+            origin.setBmcSnapshot(mergeService.cloneSnapshot(source.getBmcSnapshot()));
+
+            // ✅ Profiter du passage pour corriger le parentCommitId de la branche source
+            //    afin que les prochains merges passent en MODE NORMAL
+            Commit fixCommit = mergeService.createCommit(source.getBmcSnapshot());
+            source.setParentCommitId(fixCommit.getId());
+            branchRepository.save(source);
+            log.info("[MERGE] MODE LEGACY FIX : parentCommitId corrigé pour source={} commit={}",
+                    sourceId, fixCommit.getId());
         }
 
         var result = mergeService.merge(source, target, origin);
@@ -89,7 +83,6 @@ public class MergeController {
             target.setBmcSnapshot(mergeService.cloneSnapshot(result.getAutoMergedBlocs()));
             target.setParentCommitId(newCommit.getId());
 
-            // ✅ Sauvegarder la version dans main après auto-merge
             if ("main".equals(target.getNom())) {
                 int nextNum = target.getVersionHistory().size() + 1;
 
